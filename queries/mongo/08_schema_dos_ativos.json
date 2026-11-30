@@ -1,0 +1,84 @@
+[
+  {
+    "$match": {
+      "request_params.index": "IBOV"
+    }
+  },
+  {
+    "$sort": {
+      "collected_at": -1
+    }
+  },
+  {
+    "$limit": 1
+  },
+  {
+    "$unwind": "$payloads"
+  },
+  {
+    "$unwind": "$payloads.results"
+  },
+  {
+    "$replaceWith": "$payloads.results"
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "campos": {
+        "$objectToArray": "$$ROOT"
+      }
+    }
+  },
+  {
+    "$unwind": "$campos"
+  },
+  {
+    "$group": {
+      "_id": "$campos.k",
+      "ativos": {
+        "$sum": 1
+      },
+      "tipos": {
+        "$addToSet": {
+          "$type": "$campos.v"
+        }
+      },
+      "vazios": {
+        "$sum": {
+          "$cond": [
+            {
+              "$in": [
+                "$campos.v",
+                [
+                  null,
+                  ""
+                ]
+              ]
+            },
+            1,
+            0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "chave": "$_id",
+      "ativos": 1,
+      "tipos": {
+        "$sortArray": {
+          "input": "$tipos",
+          "sortBy": 1
+        }
+      },
+      "vazios": 1
+    }
+  },
+  {
+    "$sort": {
+      "chave": 1
+    }
+  }
+]

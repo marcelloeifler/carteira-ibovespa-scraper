@@ -1,0 +1,54 @@
+[
+  {
+    "$match": {
+      "request_params.index": "IBOV"
+    }
+  },
+  {
+    "$sort": {
+      "collected_at": -1
+    }
+  },
+  {
+    "$limit": 1
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "data_texto": {
+        "$arrayElemAt": [
+          "$payloads.header.date",
+          0
+        ]
+      }
+    }
+  },
+  {
+    "$set": {
+      "data_referencia": {
+        "$dateFromString": {
+          "dateString": {
+            "$concat": [
+              {
+                "$substrCP": [
+                  "$data_texto",
+                  0,
+                  6
+                ]
+              },
+              "20",
+              {
+                "$substrCP": [
+                  "$data_texto",
+                  6,
+                  2
+                ]
+              }
+            ]
+          },
+          "format": "%d/%m/%Y"
+        }
+      }
+    }
+  }
+]

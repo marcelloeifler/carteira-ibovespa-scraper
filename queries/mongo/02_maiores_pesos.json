@@ -1,0 +1,60 @@
+[
+  {
+    "$match": {
+      "request_params.index": "IBOV"
+    }
+  },
+  {
+    "$sort": {
+      "collected_at": -1
+    }
+  },
+  {
+    "$limit": 1
+  },
+  {
+    "$unwind": "$payloads"
+  },
+  {
+    "$unwind": "$payloads.results"
+  },
+  {
+    "$replaceWith": "$payloads.results"
+  },
+  {
+    "$set": {
+      "participacao": {
+        "$toDecimal": {
+          "$replaceAll": {
+            "input": {
+              "$replaceAll": {
+                "input": "$part",
+                "find": ".",
+                "replacement": ""
+              }
+            },
+            "find": ",",
+            "replacement": "."
+          }
+        }
+      }
+    }
+  },
+  {
+    "$sort": {
+      "participacao": -1,
+      "cod": 1
+    }
+  },
+  {
+    "$limit": 10
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "ticker": "$cod",
+      "nome": "$asset",
+      "participacao": 1
+    }
+  }
+]

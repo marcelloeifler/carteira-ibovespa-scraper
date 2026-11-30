@@ -1,0 +1,101 @@
+[
+  {
+    "$match": {
+      "request_params.index": "IBOV"
+    }
+  },
+  {
+    "$sort": {
+      "collected_at": -1
+    }
+  },
+  {
+    "$limit": 1
+  },
+  {
+    "$unwind": "$payloads"
+  },
+  {
+    "$unwind": "$payloads.results"
+  },
+  {
+    "$replaceWith": "$payloads.results"
+  },
+  {
+    "$set": {
+      "partes": {
+        "$filter": {
+          "input": {
+            "$split": [
+              "$type",
+              " "
+            ]
+          },
+          "cond": {
+            "$ne": [
+              "$$this",
+              ""
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "$set": {
+      "especie": {
+        "$first": "$partes"
+      },
+      "ultima_parte": {
+        "$last": "$partes"
+      }
+    }
+  },
+  {
+    "$set": {
+      "governanca": {
+        "$cond": [
+          {
+            "$in": [
+              "$ultima_parte",
+              [
+                "NM",
+                "N1",
+                "N2",
+                "MA",
+                "M2"
+              ]
+            ]
+          },
+          "$ultima_parte",
+          "sem nível"
+        ]
+      }
+    }
+  },
+  {
+    "$group": {
+      "_id": {
+        "especie": "$especie",
+        "governanca": "$governanca"
+      },
+      "ativos": {
+        "$sum": 1
+      }
+    }
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "especie": "$_id.especie",
+      "governanca": "$_id.governanca",
+      "ativos": 1
+    }
+  },
+  {
+    "$sort": {
+      "especie": 1,
+      "governanca": 1
+    }
+  }
+]

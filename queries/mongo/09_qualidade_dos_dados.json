@@ -1,0 +1,106 @@
+[
+  {
+    "$match": {
+      "request_params.index": "IBOV"
+    }
+  },
+  {
+    "$sort": {
+      "collected_at": -1
+    }
+  },
+  {
+    "$limit": 1
+  },
+  {
+    "$unwind": "$payloads"
+  },
+  {
+    "$unwind": "$payloads.results"
+  },
+  {
+    "$group": {
+      "_id": null,
+      "ativos": {
+        "$sum": 1
+      },
+      "tickers": {
+        "$addToSet": "$payloads.results.cod"
+      },
+      "soma_participacao": {
+        "$sum": {
+          "$toDecimal": {
+            "$replaceAll": {
+              "input": {
+                "$replaceAll": {
+                  "input": "$payloads.results.part",
+                  "find": ".",
+                  "replacement": ""
+                }
+              },
+              "find": ",",
+              "replacement": "."
+            }
+          }
+        }
+      },
+      "soma_qtd_ativos": {
+        "$sum": {
+          "$toDecimal": {
+            "$replaceAll": {
+              "input": {
+                "$replaceAll": {
+                  "input": "$payloads.results.theoricalQty",
+                  "find": ".",
+                  "replacement": ""
+                }
+              },
+              "find": ",",
+              "replacement": "."
+            }
+          }
+        }
+      },
+      "qtd_teorica_header": {
+        "$first": {
+          "$toDecimal": {
+            "$replaceAll": {
+              "input": {
+                "$replaceAll": {
+                  "input": "$payloads.header.theoricalQty",
+                  "find": ".",
+                  "replacement": ""
+                }
+              },
+              "find": ",",
+              "replacement": "."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "ativos": 1,
+      "soma_participacao": 1,
+      "soma_qtd_ativos": 1,
+      "qtd_teorica_header": 1,
+      "qtd_bate": {
+        "$eq": [
+          "$soma_qtd_ativos",
+          "$qtd_teorica_header"
+        ]
+      },
+      "tickers_repetidos": {
+        "$subtract": [
+          "$ativos",
+          {
+            "$size": "$tickers"
+          }
+        ]
+      }
+    }
+  }
+]

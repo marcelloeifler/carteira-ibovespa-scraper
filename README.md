@@ -12,6 +12,7 @@ B3 --[1. collect]─┤
 |---|---|---|---|
 | 1. Coleta | `python -m src.pipelines.collect` | Busca a carteira na B3 e grava a resposta da API, sem alterações, no MongoDB e no Postgres | pronta |
 | 2. Carga | `python -m src.pipelines.load` | Lê os pendentes de cada camada bruta, trata e grava em tabelas separadas por origem | a fazer |
+| Comparação | `python -m src.analysis.compare` | Responde as mesmas perguntas no JSON do MongoDB e do Postgres e compara as duas formas | pronta |
 
 ## Estrutura
 
@@ -27,6 +28,12 @@ src/
     postgres.py
   transform/         # regras de tratamento (usadas só na etapa 2)
     portfolio.py
+  analysis/          # comparação entre os dois bancos
+    compare.py       # executável
+    questions.py     # perguntas e contornos anotados de cada consulta
+queries/
+  mongo/             # uma aggregation pipeline por pergunta (cola no Compass)
+  sql/               # o mesmo, em SQL sobre JSONB (cola no DBeaver)
 sql/
   carteira_raw.sql   # tabela bruta do Postgres (criada pela coleta, se não existir)
 docker-compose.yml   # MongoDB 8 e Postgres 17
@@ -91,6 +98,23 @@ O mesmo conteúdo é gravado nos dois bancos, com os mesmos campos.
 | Evita duplicatas | índice único `uniq_content_hash` | restrição `UNIQUE` `uniq_content_hash` |
 | Upsert | `update_one` com `$setOnInsert` e `$set`, `upsert=True` | `INSERT ... ON CONFLICT (content_hash) DO UPDATE` |
 | Índice de consulta | `(request_params.index, collected_at)` | `((request_params ->> 'index'), collected_at)` |
+
+## Comparação das consultas
+
+```bash
+poetry run python -m src.analysis.compare              # todas as perguntas
+poetry run python -m src.analysis.compare --consultas  # mostra também o texto das consultas
+```
+
+O script responde nove perguntas sobre a carteira mais recente nos dois bancos: um ativo específico, os maiores pesos, o peso por setor, o maior ativo de cada setor, um filtro numérico, a separação de espécie e governança, a data de vigência, o schema do JSON e a qualidade dos dados. Para cada pergunta, ele mostra:
+
+- se as respostas dos dois bancos batem;
+- o tamanho de cada consulta (estágios da pipeline e caracteres sem espaços);
+- se a consulta consegue usar índice, pelo `explain` de cada banco;
+- o tempo (mediana de 5 execuções);
+- os contornos que cada consulta precisou, anotados em `src/analysis/questions.py`.
+
+As consultas usam só a coleta mais recente, então funcionam com um único registro em cada banco. O script só lê os bancos.
 
 ## Visualizar os bancos
 

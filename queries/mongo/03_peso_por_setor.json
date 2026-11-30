@@ -1,0 +1,68 @@
+[
+  {
+    "$match": {
+      "request_params.index": "IBOV"
+    }
+  },
+  {
+    "$sort": {
+      "collected_at": -1
+    }
+  },
+  {
+    "$limit": 1
+  },
+  {
+    "$unwind": "$payloads"
+  },
+  {
+    "$unwind": "$payloads.results"
+  },
+  {
+    "$replaceWith": "$payloads.results"
+  },
+  {
+    "$set": {
+      "participacao": {
+        "$toDecimal": {
+          "$replaceAll": {
+            "input": {
+              "$replaceAll": {
+                "input": "$part",
+                "find": ".",
+                "replacement": ""
+              }
+            },
+            "find": ",",
+            "replacement": "."
+          }
+        }
+      }
+    }
+  },
+  {
+    "$group": {
+      "_id": "$segment",
+      "ativos": {
+        "$sum": 1
+      },
+      "peso": {
+        "$sum": "$participacao"
+      }
+    }
+  },
+  {
+    "$project": {
+      "_id": 0,
+      "setor": "$_id",
+      "ativos": 1,
+      "peso": 1
+    }
+  },
+  {
+    "$sort": {
+      "peso": -1,
+      "setor": 1
+    }
+  }
+]
