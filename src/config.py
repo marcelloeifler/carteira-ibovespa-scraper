@@ -51,9 +51,30 @@ class MongoSettings:
     database: str
 
 
+@dataclass(frozen=True)
+class PostgresSettings:
+    host: str
+    port: int
+    user: str
+    password: str
+    database: str
+
+
+def postgres_settings() -> PostgresSettings:
+    return PostgresSettings(
+        # 127.0.0.1 em vez de localhost: no Windows, localhost tenta primeiro o IPv6 (::1),
+        # onde o Docker não publica a porta, e a conexão espera o timeout antes do IPv4.
+        host=os.getenv("POSTGRES_HOST", "127.0.0.1"),
+        port=int(os.getenv("POSTGRES_PORT", "5432")),
+        user=_get_required("POSTGRES_USER"),
+        password=_get_required("POSTGRES_PASSWORD"),
+        database=_get_required("POSTGRES_DB"),
+    )
+
+
 def mongo_settings() -> MongoSettings:
     return MongoSettings(
-        host=os.getenv("MONGO_HOST", "localhost"),
+        host=os.getenv("MONGO_HOST", "127.0.0.1"),
         port=int(os.getenv("MONGO_PORT", "27017")),
         user=_get_required("MONGO_USER"),
         password=_get_required("MONGO_PASSWORD"),

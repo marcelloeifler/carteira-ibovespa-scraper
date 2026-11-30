@@ -1,4 +1,5 @@
-"""Etapa 1: coleta a carteira do dia do Ibovespa na B3 e grava a resposta bruta no MongoDB.
+"""Etapa 1: coleta a carteira do dia do Ibovespa na B3 e grava a resposta bruta
+no MongoDB (coleção carteira_raw) e no Postgres (tabela carteira_raw, coluna JSONB).
 
 Uso, na raiz do projeto:  python -m src.pipelines.collect
 """
@@ -6,11 +7,12 @@ Uso, na raiz do projeto:  python -m src.pipelines.collect
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from src import config
 from src.sources import b3
-from src.storage import mongo
+from src.storage import mongo, postgres
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +36,8 @@ def build_document(payloads: list[dict], params: dict, collected_at: datetime) -
         "request_params": params,
         "content_hash": content_hash(payloads),
         "payloads": payloads,  # respostas da API sem alterações, uma por página
-        # Controle da etapa MongoDB -> Postgres. Documentos antigos podem não ter
-        # processing_error; no Mongo, {campo: null} também encontra campo ausente.
+        # Controle da etapa de carga. Documentos antigos podem não ter processing_error;
+        # no Mongo, {campo: null} também encontra campo ausente.
         "processed_at": None,
         "processing_error": None,
     }
@@ -55,23 +57,83 @@ def main() -> int:
         )
 
         if config.DRY_RUN:
-            log.warning("DRY_RUN ativo: nada foi gravado no MongoDB")
+            log.warning("DRY_RUN ativo: nada foi gravado no MongoDB nem no Postgres")
             return 0
-
-        settings = config.mongo_settings()
-        with mongo.get_client(settings) as client:
-            collection = client[settings.database][mongo.RAW_COLLECTION]
-            mongo.ensure_indexes(collection)
-            inserted = mongo.save_raw(collection, document)
-
-        if inserted:
-            log.info("Documento novo gravado em %s.%s", settings.database, mongo.RAW_COLLECTION)
-        else:
-            log.info("Conteúdo já existia; atualizado apenas last_seen_at")
-        return 0
     except Exception:
         log.exception("Falha na coleta")
         return 1
+
+    # Os dois bancos são independentes: a falha de um não impede a gravação no outro.
+    results = [save_to_mongo(document), save_to_postgres(document)]
+    return 0 if all(results) else 1
+
+
+def save_to_mongo(document: dict) -> bool:
+    timer = _Timer()
+    try:
+        settings = config.mongo_settings()
+        with mongo.get_client(settings) as client:
+            # O MongoClient só conecta na primeira operação; o ping força a conexão aqui,
+            # para que o tempo dela não se misture com o dos índices.
+            client.admin.command("ping")
+            timer.lap("conexão")
+            collection = client[settings.database][mongo.RAW_COLLECTION]
+            mongo.ensure_indexes(collection)
+            timer.lap("índices")
+            inserted = mongo.save_raw(collection, document)
+            timer.lap("gravação")
+    except Exception:
+        log.exception("Falha ao gravar no MongoDB")
+        return False
+    _log_saved("MongoDB", f"{settings.database}.{mongo.RAW_COLLECTION}", inserted, timer)
+    return True
+
+
+def save_to_postgres(document: dict) -> bool:
+    timer = _Timer()
+    try:
+        settings = config.postgres_settings()
+        with postgres.connect(settings) as conn:
+            timer.lap("conexão")
+            postgres.ensure_raw_schema(conn)
+            conn.commit()
+            timer.lap("schema")
+            inserted = postgres.save_raw(conn, document)
+            conn.commit()  # o commit faz parte da gravação: só aí o dado está salvo
+            timer.lap("gravação")
+    except Exception:
+        log.exception("Falha ao gravar no Postgres")
+        return False
+    _log_saved("Postgres", f"{settings.database}.{postgres.RAW_TABLE}", inserted, timer)
+    return True
+
+
+class _Timer:
+    """Mede o tempo de cada etapa, em milissegundos, desde a etapa anterior."""
+
+    def __init__(self) -> None:
+        self.start = self.last = time.perf_counter()
+        self.laps: list[tuple[str, float]] = []
+
+    def lap(self, name: str) -> None:
+        now = time.perf_counter()
+        self.laps.append((name, (now - self.last) * 1000))
+        self.last = now
+
+    def summary(self) -> str:
+        total = (self.last - self.start) * 1000
+        steps = ", ".join(f"{name} {ms:.1f} ms" for name, ms in self.laps)
+        return f"{total:.1f} ms ({steps})"
+
+
+def _log_saved(database: str, target: str, inserted: bool, timer: _Timer) -> None:
+    if inserted:
+        log.info("%s: documento novo gravado em %s em %s", database, target, timer.summary())
+    else:
+        log.info(
+            "%s: conteúdo já existia em %s; atualizado apenas last_seen_at em %s",
+            database, target, timer.summary(),
+        )
 
 
 if __name__ == "__main__":

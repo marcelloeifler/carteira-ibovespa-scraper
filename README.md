@@ -1,15 +1,17 @@
 # carteira-ibovespa-scraper
 
-Coleta a carteira teórica do dia do Ibovespa na B3, guarda a resposta bruta no MongoDB e, numa segunda etapa, trata os dados e carrega no Postgres.
+Coleta a carteira teórica do dia do Ibovespa na B3 e guarda a resposta bruta em dois bancos: num documento do MongoDB e numa coluna JSONB do Postgres. O objetivo é comparar os dois como armazenamento de JSON. Numa segunda etapa, os dados de cada origem são tratados e carregados em tabelas relacionais do Postgres.
 
 ```
-B3 (API) --[1. collect]--> MongoDB (dado bruto) --[2. load]--> Postgres (dado tratado)
+                  ┌─> MongoDB: carteira_raw (documento) ────[2. load]──> Postgres: tabelas tratadas (origem Mongo)
+B3 --[1. collect]─┤
+                  └─> Postgres: carteira_raw (JSONB) ───────[2. load]──> Postgres: tabelas tratadas (origem Postgres)
 ```
 
 | Etapa | Comando | O que faz | Situação |
 |---|---|---|---|
-| 1. Coleta | `python -m src.pipelines.collect` | Busca a carteira na B3 e grava a resposta da API, sem alterações, na coleção `carteira_raw` | pronta |
-| 2. Carga | `python -m src.pipelines.load` | Lê os documentos pendentes no MongoDB, trata e grava no Postgres | a fazer |
+| 1. Coleta | `python -m src.pipelines.collect` | Busca a carteira na B3 e grava a resposta da API, sem alterações, no MongoDB e no Postgres | pronta |
+| 2. Carga | `python -m src.pipelines.load` | Lê os pendentes de cada camada bruta, trata e grava em tabelas separadas por origem | a fazer |
 
 ## Estrutura
 
@@ -17,18 +19,23 @@ B3 (API) --[1. collect]--> MongoDB (dado bruto) --[2. load]--> Postgres (dado tr
 src/
   config.py          # variáveis do .env e configuração do log
   pipelines/         # o que você roda, um arquivo por etapa
-    collect.py       # etapa 1: B3 -> MongoDB
+    collect.py       # etapa 1: B3 -> MongoDB e Postgres
   sources/           # de onde os dados vêm
     b3.py            # cliente da API da B3
   storage/           # para onde os dados vão
     mongo.py
+    postgres.py
   transform/         # regras de tratamento (usadas só na etapa 2)
     portfolio.py
+sql/
+  carteira_raw.sql   # tabela bruta do Postgres (criada pela coleta, se não existir)
 docker-compose.yml   # MongoDB 8 e Postgres 17
 logs.conf            # formato do log
 ```
 
 A coleta não interpreta o JSON da B3: ela guarda a resposta intacta e só acrescenta metadados (o que foi pedido, quando e um hash do conteúdo). Assim, uma mudança no formato da API não faz perder nenhuma coleta, e o tratamento pode ser corrigido e refeito a partir do dado bruto.
+
+Os dois bancos são gravados de forma independente: se um falhar, o outro é gravado mesmo assim, e o script termina com código de erro.
 
 ## Como rodar
 
@@ -57,9 +64,11 @@ Requisitos: [Docker Desktop](https://www.docker.com/products/docker-desktop/), P
 
 Com `DRY_RUN=True` no `.env`, as etapas rodam normalmente, mas nada é gravado em nenhum banco.
 
-## Documento gravado no MongoDB
+## Camada bruta
 
-Banco `carteira_ibovespa` (configurável em `MONGO_DB`), coleção `carteira_raw`:
+O mesmo conteúdo é gravado nos dois bancos, com os mesmos campos.
+
+**MongoDB:** banco `carteira_ibovespa` (configurável em `MONGO_DB`), coleção `carteira_raw`:
 
 ```js
 {
@@ -69,10 +78,19 @@ Banco `carteira_ibovespa` (configurável em `MONGO_DB`), coleção `carteira_raw
   request_params: { language: "pt-br", pageSize: 120, index: "IBOV", segment: "2" },  // o que foi pedido à B3
   content_hash: "sha256...",      // índice único: o mesmo conteúdo nunca é gravado duas vezes
   payloads: [ { page: {...}, header: {...}, results: [...] } ],  // resposta da B3, uma por página
-  processed_at: null,             // preenchido pela etapa 2 após gravar no Postgres
+  processed_at: null,             // preenchido pela etapa 2
   processing_error: null          // motivo, se a etapa 2 não conseguir tratar o documento
 }
 ```
+
+**Postgres:** banco do `POSTGRES_DB`, tabela `carteira_raw`, definida em [sql/carteira_raw.sql](sql/carteira_raw.sql). As colunas são as mesmas do documento; `request_params`, `payloads` e `processing_error` são `JSONB`.
+
+| | MongoDB | Postgres |
+|---|---|---|
+| Chave primária | `_id` (`ObjectId`) | `id` (`BIGSERIAL`) |
+| Evita duplicatas | índice único `uniq_content_hash` | restrição `UNIQUE` `uniq_content_hash` |
+| Upsert | `update_one` com `$setOnInsert` e `$set`, `upsert=True` | `INSERT ... ON CONFLICT (content_hash) DO UPDATE` |
+| Índice de consulta | `(request_params.index, collected_at)` | `((request_params ->> 'index'), collected_at)` |
 
 ## Visualizar os bancos
 
